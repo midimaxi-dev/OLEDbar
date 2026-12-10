@@ -223,18 +223,7 @@ Version-tag releases are built and signed by GitHub Actions from this repository
 
 The public certificate identifies the individual publisher. It includes the publisher's name and city, state/province, and country; it does not include an email address, street address, or postal code. Review the certificate subject before publishing a release.
 
-The signing job runs only for version tags and uses GitHub OpenID Connect (OIDC), not a stored Azure password. To enable signing:
-
-1. Create a Microsoft Entra app registration and service principal.
-2. Add a federated credential with issuer `https://token.actions.githubusercontent.com`, audience `api://AzureADTokenExchange`, and subject `repo:midimaxi-dev@158115211/OLEDbar@1443120479:environment:release`. The subject uses GitHub's immutable owner and repository IDs; it must match the repository's OIDC settings. Select **Other issuer** if the GitHub Actions scenario cannot generate that exact subject.
-3. Assign the service principal the **Artifact Signing Certificate Profile Signer** role on the `OLEDbar` account.
-4. Create the GitHub `release` environment and add these environment secrets:
-
-    - `AZURE_CLIENT_ID`
-    - `AZURE_TENANT_ID`
-    - `AZURE_SUBSCRIPTION_ID`
-
-For stronger release protection, require approval for the `release` environment and restrict who can create version tags.
+The signing job runs only for version tags in a protected `release` environment and uses GitHub OpenID Connect (OIDC); no Azure credentials are stored in the repository.
 
 SmartScreen reputation can take time to build even for signed files.
 
