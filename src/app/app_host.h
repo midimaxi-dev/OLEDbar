@@ -4,6 +4,7 @@
 
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "app/about_dialog.h"
 #include "app/settings_dialog.h"
@@ -35,6 +36,19 @@ public:
 
 private:
     enum class PauseMode { None, Timed, UntilResumed };
+    struct TaskbarDimmingState {
+        TaskbarDimmingState(const IClock& clock, HWND taskbar, HMONITOR monitor)
+            : machine(clock), taskbar(taskbar), monitor(monitor) {}
+        TaskbarDimmingState(TaskbarDimmingState&&) = default;
+        TaskbarDimmingState& operator=(TaskbarDimmingState&&) = delete;
+
+        DimStateMachine machine;
+        HWND taskbar = nullptr;
+        HMONITOR monitor = nullptr;
+        bool hover = false;
+        bool pointerHeld = false;
+        DimState loggedState = DimState::Countdown;
+    };
 
     static LRESULT CALLBACK WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam);
     LRESULT HandleMessage(UINT message, WPARAM wParam, LPARAM lParam);
@@ -62,10 +76,18 @@ private:
     bool ApplyFromDialog(const Settings& settings, bool runAtStartup);
 
     void RefreshTaskbar(const wchar_t* reason);
+    // One overlay per taskbar (at least one), positioned over it.
+    void UpdateOverlays();
+    void UpdateTaskbarStates();
+    const TaskbarInfo* FindTaskbar(HWND hwnd) const;
+    void RaiseOverlays();
+    // False if the taskbar is hidden or covered by a fullscreen app on its display.
+    bool Dimmable(const TaskbarInfo& taskbar) const;
     void UpdateHover(bool buttonActivity = false);
     void OnForeground(HWND foreground);
     void UpdateFullscreen();
-    bool IsForegroundFullscreen() const;
+    // The display fully covered by the foreground window, if any.
+    HMONITOR FullscreenMonitor() const;
     void RecomputeSuppression();
     void OnTimer(UINT_PTR id);
     void ShowTrayMenu(POINT anchor);
@@ -78,9 +100,9 @@ private:
     UINT showSettingsMessage_ = 0;
 
     SteadyClock clock_;
-    DimStateMachine machine_{clock_};
+    std::vector<TaskbarDimmingState> taskbarStates_;
     TaskbarLocator taskbar_;
-    OverlayWindow overlay_;
+    std::vector<OverlayWindow> overlays_;
     PointerMonitor pointer_;
     ShellEventMonitor shell_;
     TrayIcon tray_;
@@ -96,11 +118,12 @@ private:
     PauseMode pause_ = PauseMode::None;
     SYSTEMTIME pauseEnd_{};      // Local time, for the tooltip.
     ULONGLONG pauseEndTicks_ = 0;  // UTC FILETIME units, survives sleep.
-    bool hover_ = false;
-    bool pointerHeld_ = false;
     std::optional<POINT> pointerPosition_;
+    bool shellUiActive_ = false;
     bool fullscreenNotified_ = false;
-    bool fullscreenForeground_ = false;
+    // Fullscreen/presentation state reported by the shell; it doesn't say which display, so all are paused.
+    bool fullscreenSystem_ = false;
+    HMONITOR fullscreenMonitor_ = nullptr;
     bool rawInputActive_ = false;
     bool appBarRegistered_ = false;
     bool pointerTimerArmed_ = false;
@@ -115,7 +138,6 @@ private:
     bool updateWaitFallback_ = false;
     unsigned long long rawInputEvents_ = 0;
     std::optional<TimePoint> armedDeadline_;
-    DimState loggedState_ = DimState::Countdown;
 };
 
 }  // namespace dimmer

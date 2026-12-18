@@ -12,6 +12,8 @@
 #include <iterator>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 #include "platform/desktop_icons.h"
 #include "platform/log.h"
@@ -231,7 +233,8 @@ bool AppHost::Initialize() {
         log::Info(L"Run-at-startup entry updated to this EXE's location");
     }
 
-    if (!overlay_.Create(instance_)) {
+    overlays_.emplace_back();
+    if (!overlays_.front().Create(instance_)) {
         log::Info(L"Overlay creation failed: {}", GetLastError());
         return false;
     }
@@ -247,9 +250,9 @@ bool AppHost::Initialize() {
                 OnForeground(foreground);
                 Sync();
             },
-        .taskbarMoved =
+        .taskbarChanged =
             [this] {
-                RefreshTaskbar(L"location change");
+                RefreshTaskbar(L"taskbar change");
                 Sync();
             },
     });
@@ -306,7 +309,9 @@ void AppHost::Shutdown() {
         UnregisterPowerSettingNotification(powerNotify_);
         powerNotify_ = nullptr;
     }
-    overlay_.SetOpacity(0.0);
+    for (OverlayWindow& overlay : overlays_) {
+        overlay.SetOpacity(0.0);
+    }
     log::Info(L"Shutdown");
 }
 
@@ -336,14 +341,21 @@ void AppHost::ReloadSettings(bool startup) {
 void AppHost::ApplySettings(const Settings& settings) {
     settings_ = settings;
     log::SetDebugEnabled(settings_.debugLogging);
-    machine_.SetPolicy(ToPolicy(settings_));
-    if (!overlay_.SetExcludeFromCapture(settings_.excludeFromCapture)) {
-        log::Info(L"Capture exclusion could not be changed ({})", GetLastError());
+    UpdateTaskbarStates();
+    UpdateOverlays();
+    for (TaskbarDimmingState& state : taskbarStates_) {
+        state.machine.SetPolicy(ToPolicy(settings_));
+    }
+    for (OverlayWindow& overlay : overlays_) {
+        if (!overlay.SetExcludeFromCapture(settings_.excludeFromCapture)) {
+            log::Info(L"Capture exclusion could not be changed ({})", GetLastError());
+        }
     }
     if (!settings_.wakeOnShellUi) {
-        machine_.SetInteraction(false);
+        shellUiActive_ = false;
     }
     RecomputeSuppression();
+    UpdateHover();
     UpdateTray();
     if (!SetDesktopIconsHotkey(settings_.toggleDesktopIconsHotkey)) {
         tray_.Notify(L"OLEDbar shortcut unavailable",
@@ -352,11 +364,11 @@ void AppHost::ApplySettings(const Settings& settings) {
                      true);
     }
     log::Info(L"Settings applied: enabled={} idle={}s redim={}s dim={}% fadeToDim={}ms fadeToWake={}ms "
-              L"taskbarFocus={} shellUi={} hideInFullscreen={} excludeFromCapture={} logLevel={} "
+              L"taskbarFocus={} shellUi={} dimAllDisplays={} hideInFullscreen={} excludeFromCapture={} logLevel={} "
               L"desktopIconsHotkey=\"{}\"",
               settings_.enabled, settings_.idleTimeoutSeconds, settings_.redimDelaySeconds,
               settings_.dimLevelPercent, settings_.fadeToDimMs, settings_.fadeToWakeMs,
-              settings_.wakeOnTaskbarFocus, settings_.wakeOnShellUi, settings_.hideInFullscreen,
+              settings_.wakeOnTaskbarFocus, settings_.wakeOnShellUi, settings_.dimAllDisplays, settings_.hideInFullscreen,
               settings_.excludeFromCapture, settings_.debugLogging ? L"debug" : L"info",
               Widen(FormatHotkey(settings_.toggleDesktopIconsHotkey)));
     Sync();
@@ -403,6 +415,7 @@ void AppHost::Pause(PauseMode mode, UINT minutes) {
     }
     RecomputeSuppression();
     UpdateTray();
+    Sync();
 }
 
 void AppHost::Resume() {
@@ -411,6 +424,7 @@ void AppHost::Resume() {
     log::Info(L"Resumed");
     RecomputeSuppression();
     UpdateTray();
+    Sync();
 }
 
 void AppHost::TurnDimmingOn() {
@@ -626,6 +640,10 @@ LRESULT AppHost::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
     switch (message) {
     case WM_INPUT:
         ++rawInputEvents_;
+        // While the taskbar auto-hides OLEDbar is paused, so pointer tracking is idle too.
+        if (taskbar_.AutoHide()) {
+            break;
+        }
         if (PointerMonitor::HasButtonActivity(reinterpret_cast<HRAWINPUT>(lParam))) {
             UpdateHover(true);
             Sync();
@@ -729,7 +747,9 @@ LRESULT AppHost::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
         case PBT_APMRESUMESUSPEND:
             log::Info(L"Resumed from sleep");
             RefreshTaskbar(L"resume");
-            machine_.Poke();
+            for (TaskbarDimmingState& state : taskbarStates_) {
+                state.machine.Poke();
+            }
             if (pause_ == PauseMode::Timed) {
                 const ULONGLONG now = UtcNowTicks();
                 if (now >= pauseEndTicks_) {
@@ -781,21 +801,23 @@ void AppHost::OnTimer(UINT_PTR id) {
         UpdateHover();
         break;
     case kTimerAnimate:
-        machine_.Update();
+        for (TaskbarDimmingState& state : taskbarStates_) {
+            state.machine.Update();
+        }
         break;
     case kTimerDeadline:
         KillTimer(hwnd_, kTimerDeadline);
         armedDeadline_.reset();
         UpdateHover();
         UpdateFullscreen();
-        machine_.Update();
+        for (TaskbarDimmingState& state : taskbarStates_) {
+            state.machine.Update();
+        }
         break;
     case kTimerGuard:
         UpdateHover();
         UpdateFullscreen();
-        if (overlay_.EnsureAbove(taskbar_.Info().hwnd)) {
-            log::Info(L"Z-order: re-raised overlay above taskbar");
-        }
+        RaiseOverlays();
         break;
     case kTimerPause:
         Resume();
@@ -824,25 +846,110 @@ void AppHost::OnTimer(UINT_PTR id) {
 
 void AppHost::RefreshTaskbar(const wchar_t* reason) {
     const bool changed = taskbar_.Refresh();
-    const TaskbarInfo& info = taskbar_.Info();
+    const std::vector<TaskbarInfo>& taskbars = taskbar_.Taskbars();
     if (changed) {
-        log::Info(L"Taskbar [{}]: hwnd={} pid={} window={} visible={} monitor={} autoHide={} shown={}", reason,
-                  AsPointer(info.hwnd), info.processId, ToString(info.windowRect), ToString(info.visibleRect),
-                  ToString(info.monitorRect), info.autoHide, info.visible);
+        log::Info(L"Taskbars [{}]: count={} pid={} autoHide={}", reason, taskbars.size(), taskbar_.ProcessId(),
+                  taskbar_.AutoHide());
+        for (const TaskbarInfo& info : taskbars) {
+            log::Info(L"  {} hwnd={} window={} visible={} monitor={} shown={}", info.primary ? L"primary" : L"secondary",
+                      AsPointer(info.hwnd), ToString(info.windowRect), ToString(info.visibleRect),
+                      ToString(info.monitorRect), info.visible);
+        }
     }
-    overlay_.SetBounds(info.visibleRect);
-    shell_.WatchTaskbar(info.hwnd, info.processId);
-    RecomputeSuppression();
+    UpdateTaskbarStates();
+    UpdateOverlays();
+    std::vector<HWND> hwnds;
+    hwnds.reserve(taskbars.size());
+    for (const TaskbarInfo& info : taskbars) {
+        hwnds.push_back(info.hwnd);
+    }
+    shell_.WatchTaskbars(std::move(hwnds), taskbar_.ProcessId());
+    UpdateFullscreen();
     UpdateHover();
 }
 
+void AppHost::UpdateTaskbarStates() {
+    std::vector<TaskbarDimmingState> states;
+    const std::vector<TaskbarInfo>& taskbars = taskbar_.Taskbars();
+    states.reserve(settings_.dimAllDisplays ? taskbars.size() : std::min<size_t>(1, taskbars.size()));
+    for (const TaskbarInfo& info : taskbars) {
+        if (!settings_.dimAllDisplays && !info.primary) {
+            continue;
+        }
+        const auto existing = std::find_if(taskbarStates_.begin(), taskbarStates_.end(),
+                                            [&info](const TaskbarDimmingState& state) {
+                                                return state.taskbar == info.hwnd;
+                                            });
+        if (existing != taskbarStates_.end()) {
+            states.push_back(std::move(*existing));
+            states.back().monitor = info.monitor;
+        } else {
+            states.emplace_back(clock_, info.hwnd, info.monitor);
+            states.back().machine.SetPolicy(ToPolicy(settings_));
+        }
+    }
+    taskbarStates_ = std::move(states);
+    RecomputeSuppression();
+}
+
+const TaskbarInfo* AppHost::FindTaskbar(HWND hwnd) const {
+    const std::vector<TaskbarInfo>& taskbars = taskbar_.Taskbars();
+    const auto found = std::find_if(taskbars.begin(), taskbars.end(),
+                                    [hwnd](const TaskbarInfo& info) { return info.hwnd == hwnd; });
+    return found == taskbars.end() ? nullptr : &*found;
+}
+
+void AppHost::UpdateOverlays() {
+    const size_t wanted = std::max<size_t>(1, taskbarStates_.size());
+    while (overlays_.size() < wanted) {
+        OverlayWindow overlay;
+        if (!overlay.Create(instance_)) {
+            log::Info(L"Overlay creation failed: {}", GetLastError());
+            break;
+        }
+        overlay.SetExcludeFromCapture(settings_.excludeFromCapture);
+        overlays_.push_back(std::move(overlay));
+    }
+    if (overlays_.size() > wanted) {
+        overlays_.resize(wanted);
+    }
+    for (size_t i = 0; i < overlays_.size() && i < taskbarStates_.size(); ++i) {
+        if (const TaskbarInfo* taskbar = FindTaskbar(taskbarStates_[i].taskbar)) {
+            overlays_[i].SetBounds(taskbar->visibleRect);
+        }
+    }
+}
+
+void AppHost::RaiseOverlays() {
+    for (size_t i = 0; i < overlays_.size() && i < taskbarStates_.size(); ++i) {
+        const TaskbarInfo* taskbar = FindTaskbar(taskbarStates_[i].taskbar);
+        if (taskbar && overlays_[i].EnsureAbove(taskbar->hwnd)) {
+            log::Info(L"Z-order: re-raised overlay above {} taskbar", taskbar->primary ? L"primary" : L"secondary");
+        }
+    }
+}
+
+bool AppHost::Dimmable(const TaskbarInfo& taskbar) const {
+    return taskbar.visible &&
+           !(settings_.hideInFullscreen && fullscreenMonitor_ != nullptr && taskbar.monitor == fullscreenMonitor_);
+}
+
 void AppHost::UpdateHover(bool buttonActivity) {
+    if (taskbar_.AutoHide()) {
+        pointerPosition_.reset();
+        for (TaskbarDimmingState& state : taskbarStates_) {
+            state.hover = false;
+            state.pointerHeld = false;
+            state.machine.SetHover(false);
+            state.machine.SetPointerHeld(false);
+            state.machine.SetInteraction(false);
+        }
+        return;
+    }
     POINT cursor{};
     if (!GetCursorPos(&cursor)) {
         return;
     }
-    const TaskbarInfo& info = taskbar_.Info();
-    const bool hover = info.visible && PtInRect(&info.visibleRect, cursor);
     const bool moved = pointerPosition_ &&
         (pointerPosition_->x != cursor.x || pointerPosition_->y != cursor.y);
     pointerPosition_ = cursor;
@@ -851,15 +958,24 @@ void AppHost::UpdateHover(bool buttonActivity) {
         (GetAsyncKeyState(VK_MBUTTON) & 0x8000) != 0 ||
         (GetAsyncKeyState(VK_XBUTTON1) & 0x8000) != 0 ||
         (GetAsyncKeyState(VK_XBUTTON2) & 0x8000) != 0;
-    pointerHeld_ = buttonDown && (hover || pointerHeld_);
-    if (hover != hover_) {
-        hover_ = hover;
-        log::Debug(L"Hover: {} (raw input events so far: {})", hover, rawInputEvents_);
-        machine_.SetHover(hover);
-    }
-    machine_.SetPointerHeld(pointerHeld_);
-    if (hover && (moved || buttonActivity)) {
-        machine_.PointerActivity();
+    const HMONITOR cursorMonitor = MonitorFromPoint(cursor, MONITOR_DEFAULTTONULL);
+    for (size_t i = 0; i < taskbarStates_.size(); ++i) {
+        TaskbarDimmingState& state = taskbarStates_[i];
+        const TaskbarInfo* taskbar = FindTaskbar(state.taskbar);
+        const bool hover = taskbar && Dimmable(*taskbar) && PtInRect(&taskbar->visibleRect, cursor);
+        const bool interaction = shellUiActive_ && settings_.wakeOnShellUi && state.monitor == cursorMonitor;
+        state.pointerHeld = buttonDown && (hover || state.pointerHeld);
+        if (hover != state.hover) {
+            state.hover = hover;
+            log::Debug(L"Hover {} taskbar: {} (raw input events so far: {})",
+                       taskbar && taskbar->primary ? L"primary" : L"secondary", hover, rawInputEvents_);
+            state.machine.SetHover(hover);
+        }
+        state.machine.SetPointerHeld(state.pointerHeld);
+        state.machine.SetInteraction(interaction);
+        if (hover && (moved || buttonActivity)) {
+            state.machine.PointerActivity();
+        }
     }
 }
 
@@ -867,64 +983,78 @@ void AppHost::OnForeground(HWND foreground) {
     if (!foreground) {
         return;
     }
-    const TaskbarInfo& info = taskbar_.Info();
     const std::wstring windowClass = WindowClassName(foreground);
-    const bool isTaskbar =
-        foreground == info.hwnd || windowClass == L"Shell_TrayWnd" || windowClass == L"Shell_SecondaryTrayWnd";
+    const bool isTaskbar = windowClass == L"Shell_TrayWnd" || windowClass == L"Shell_SecondaryTrayWnd";
     const std::wstring image = isTaskbar ? std::wstring{} : ProcessImageName(foreground);
     const bool shellUi = !isTaskbar && IsShellUiProcess(image);
     log::Debug(L"Foreground: class={} image={} taskbar={} shellUi={}", windowClass, image, isTaskbar, shellUi);
 
     // Taskbar focus is a pulse, not a hold: explorer can keep focus long after the user moved away.
     if (isTaskbar && settings_.wakeOnTaskbarFocus) {
-        machine_.Poke();
+        const HMONITOR monitor = MonitorFromWindow(foreground, MONITOR_DEFAULTTONULL);
+        for (TaskbarDimmingState& state : taskbarStates_) {
+            if (state.monitor == monitor) {
+                state.machine.Poke();
+            }
+        }
     }
-    machine_.SetInteraction(shellUi && settings_.wakeOnShellUi);
+    shellUiActive_ = shellUi;
+    UpdateHover();
     UpdateFullscreen();
-    if (overlay_.EnsureAbove(info.hwnd)) {
-        log::Info(L"Z-order: re-raised overlay above taskbar");
-    }
+    RaiseOverlays();
 }
 
 void AppHost::UpdateFullscreen() {
-    const bool fullscreen = IsForegroundFullscreen();
-    if (fullscreen != fullscreenForeground_) {
-        fullscreenForeground_ = fullscreen;
-        log::Info(L"Foreground fullscreen: {}", fullscreen);
+    QUERY_USER_NOTIFICATION_STATE state{};
+    const bool system = SUCCEEDED(SHQueryUserNotificationState(&state)) &&
+        (state == QUNS_BUSY || state == QUNS_RUNNING_D3D_FULL_SCREEN || state == QUNS_PRESENTATION_MODE);
+    const HMONITOR monitor = FullscreenMonitor();
+    if (system != fullscreenSystem_ || monitor != fullscreenMonitor_) {
+        fullscreenSystem_ = system;
+        fullscreenMonitor_ = monitor;
+        log::Info(L"Fullscreen: shell={} display={}", system, static_cast<void*>(monitor));
+        RecomputeSuppression();
+        UpdateHover();
+        return;
     }
     RecomputeSuppression();
 }
 
-bool AppHost::IsForegroundFullscreen() const {
-    QUERY_USER_NOTIFICATION_STATE state{};
-    if (SUCCEEDED(SHQueryUserNotificationState(&state)) &&
-        (state == QUNS_BUSY || state == QUNS_RUNNING_D3D_FULL_SCREEN || state == QUNS_PRESENTATION_MODE)) {
-        return true;
-    }
-
+HMONITOR AppHost::FullscreenMonitor() const {
     const HWND foreground = GetForegroundWindow();
-    const TaskbarInfo& info = taskbar_.Info();
-    if (!foreground || !info.hwnd || foreground == GetShellWindow() || foreground == GetDesktopWindow()) {
-        return false;
+    if (!foreground || foreground == GetShellWindow() || foreground == GetDesktopWindow()) {
+        return nullptr;
     }
     const std::wstring windowClass = WindowClassName(foreground);
-    if (windowClass == L"Progman" || windowClass == L"WorkerW" || windowClass == L"Shell_TrayWnd") {
-        return false;
+    if (windowClass == L"Progman" || windowClass == L"WorkerW" || windowClass == L"Shell_TrayWnd" ||
+        windowClass == L"Shell_SecondaryTrayWnd") {
+        return nullptr;
     }
-    if (MonitorFromWindow(foreground, MONITOR_DEFAULTTONULL) != MonitorFromWindow(info.hwnd, MONITOR_DEFAULTTOPRIMARY)) {
-        return false;
-    }
+    const HMONITOR monitor = MonitorFromWindow(foreground, MONITOR_DEFAULTTONULL);
+    MONITORINFO info{sizeof(info)};
     RECT rect{};
-    if (!GetWindowRect(foreground, &rect)) {
-        return false;
+    if (!monitor || !GetMonitorInfoW(monitor, &info) || !GetWindowRect(foreground, &rect)) {
+        return nullptr;
     }
-    const RECT& monitor = info.monitorRect;
-    return rect.left <= monitor.left && rect.top <= monitor.top && rect.right >= monitor.right &&
-           rect.bottom >= monitor.bottom;
+    const RECT& bounds = info.rcMonitor;
+    const bool covers = rect.left <= bounds.left && rect.top <= bounds.top && rect.right >= bounds.right &&
+                        rect.bottom >= bounds.bottom;
+    return covers ? monitor : nullptr;
 }
 
 void AppHost::RecomputeSuppression() {
-    const TaskbarInfo& info = taskbar_.Info();
+    const bool found = !taskbarStates_.empty();
+    const bool autoHide = found && taskbar_.AutoHide();
+    const bool anyVisible = std::any_of(taskbarStates_.begin(), taskbarStates_.end(), [this](const auto& state) {
+        const TaskbarInfo* taskbar = FindTaskbar(state.taskbar);
+        return taskbar && taskbar->visible;
+    });
+    const bool allVisibleFullscreen = anyVisible &&
+        std::none_of(taskbarStates_.begin(), taskbarStates_.end(), [this](const auto& state) {
+            const TaskbarInfo* taskbar = FindTaskbar(state.taskbar);
+            return taskbar && Dimmable(*taskbar);
+        });
+
     std::wstring reasons;
     const auto add = [&reasons](bool active, const wchar_t* reason) {
         if (active) {
@@ -934,9 +1064,12 @@ void AppHost::RecomputeSuppression() {
     };
     add(pause_ != PauseMode::None, L"paused");
     add(!settings_.enabled, L"disabled in settings");
-    add(info.hwnd == nullptr, L"taskbar not found");
-    add(info.hwnd != nullptr && !info.visible, L"taskbar hidden");
-    add(settings_.hideInFullscreen && (fullscreenNotified_ || fullscreenForeground_), L"fullscreen app");
+    add(!found, L"taskbar not found");
+    add(autoHide, L"taskbar auto-hide");
+    add(found && !autoHide && !anyVisible, L"taskbar hidden");
+    add(settings_.hideInFullscreen &&
+            (fullscreenNotified_ || fullscreenSystem_ || allVisibleFullscreen),
+        L"fullscreen app");
     add(locked_, L"session locked");
     add(displayOff_, L"display off");
 
@@ -944,16 +1077,38 @@ void AppHost::RecomputeSuppression() {
         log::Info(L"Suppression: {}", reasons.empty() ? L"none" : reasons);
         suppressionReasons_ = reasons;
     }
-    machine_.SetSuppressed(!reasons.empty());
+    const bool globallySuppressed =
+        pause_ != PauseMode::None || !settings_.enabled || !found || autoHide ||
+        (settings_.hideInFullscreen && (fullscreenNotified_ || fullscreenSystem_)) || locked_ || displayOff_;
+    for (size_t i = 0; i < taskbarStates_.size(); ++i) {
+        const TaskbarInfo* taskbar = FindTaskbar(taskbarStates_[i].taskbar);
+        const bool taskbarHidden = !taskbar || !taskbar->visible;
+        const bool fullscreen = taskbar && settings_.hideInFullscreen &&
+                                fullscreenMonitor_ != nullptr && taskbar->monitor == fullscreenMonitor_;
+        taskbarStates_[i].machine.SetSuppressed(globallySuppressed || taskbarHidden || fullscreen);
+    }
 }
 
 void AppHost::Sync() {
     if (shutDown_) {
         return;
     }
-    overlay_.SetOpacity(previewLevel_.value_or(machine_.Opacity()));
+    for (size_t i = 0; i < overlays_.size(); ++i) {
+        double opacity = 0.0;
+        if (i < taskbarStates_.size()) {
+            const TaskbarInfo* taskbar = FindTaskbar(taskbarStates_[i].taskbar);
+            if (taskbar && previewLevel_ && Dimmable(*taskbar) &&
+                taskbarStates_[i].machine.State() != DimState::Suppressed) {
+                opacity = *previewLevel_;
+            } else if (taskbar && Dimmable(*taskbar)) {
+                opacity = taskbarStates_[i].machine.Opacity();
+            }
+        }
+        overlays_[i].SetOpacity(opacity);
+    }
 
-    const bool animating = machine_.IsAnimating();
+    const bool animating = std::any_of(taskbarStates_.begin(), taskbarStates_.end(),
+                                       [](const TaskbarDimmingState& state) { return state.machine.IsAnimating(); });
     if (animating != animationTimerArmed_) {
         if (animating) {
             SetTimer(hwnd_, kTimerAnimate, kAnimationFrameMs, nullptr);
@@ -963,7 +1118,13 @@ void AppHost::Sync() {
         animationTimerArmed_ = animating;
     }
 
-    const std::optional<TimePoint> deadline = machine_.NextDeadline();
+    std::optional<TimePoint> deadline;
+    for (const TaskbarDimmingState& state : taskbarStates_) {
+        const std::optional<TimePoint> next = state.machine.NextDeadline();
+        if (next && (!deadline || *next < *deadline)) {
+            deadline = next;
+        }
+    }
     if (deadline != armedDeadline_) {
         KillTimer(hwnd_, kTimerDeadline);
         if (deadline) {
@@ -976,12 +1137,19 @@ void AppHost::Sync() {
         armedDeadline_ = deadline;
     }
 
-    // Nothing to watch while locked or with the display off; GetCursorPos also fails on the secure desktop.
+    // Nothing to watch while locked, with the display off (GetCursorPos also fails on the secure desktop), or
+    // while the taskbar auto-hides (OLEDbar is paused until the setting changes).
     UINT guardInterval = 0;
-    if (!locked_ && !displayOff_) {
-        if (hover_ || pointerHeld_) {
+    if (!locked_ && !displayOff_ && !taskbar_.AutoHide()) {
+        const bool shown =
+            std::any_of(overlays_.begin(), overlays_.end(), [](const OverlayWindow& o) { return o.IsShown(); });
+        const bool hover = std::any_of(taskbarStates_.begin(), taskbarStates_.end(),
+                                       [](const TaskbarDimmingState& state) {
+                                           return state.hover || state.pointerHeld;
+                                       });
+        if (hover) {
             guardInterval = kGuardHoverMs;
-        } else if (overlay_.IsShown() || !rawInputActive_) {
+        } else if (shown || !rawInputActive_) {
             guardInterval = kGuardDimmedMs;
         }
     }
@@ -994,10 +1162,15 @@ void AppHost::Sync() {
         guardIntervalMs_ = guardInterval;
     }
 
-    if (machine_.State() != loggedState_) {
-        log::Info(L"State {} -> {} (opacity {:.2f})", ToString(loggedState_), ToString(machine_.State()),
-                  machine_.Opacity());
-        loggedState_ = machine_.State();
+    for (size_t i = 0; i < taskbarStates_.size(); ++i) {
+        TaskbarDimmingState& state = taskbarStates_[i];
+        if (state.machine.State() != state.loggedState) {
+            const TaskbarInfo* taskbar = FindTaskbar(state.taskbar);
+            log::Info(L"State {} taskbar {} -> {} (opacity {:.2f})",
+                      taskbar && taskbar->primary ? L"primary" : L"secondary",
+                      ToString(state.loggedState), ToString(state.machine.State()), state.machine.Opacity());
+            state.loggedState = state.machine.State();
+        }
     }
 }
 
@@ -1018,7 +1191,10 @@ void AppHost::ShowTrayMenu(POINT anchor) {
         AppendMenuW(pauseMenu, MF_STRING, kCmdPauseUntilResumed, L"Until I resume");
         AppendMenuW(menu.get(), MF_POPUP, reinterpret_cast<UINT_PTR>(pauseMenu), L"Pause");
     }
-    const bool canDim = machine_.State() != DimState::Suppressed;
+    const bool canDim = std::any_of(taskbarStates_.begin(), taskbarStates_.end(),
+                                    [](const TaskbarDimmingState& state) {
+                                        return state.machine.State() != DimState::Suppressed;
+                                    });
     AppendMenuW(menu.get(), MF_STRING | (canDim ? MF_ENABLED : MF_GRAYED), kCmdDimNow, L"Dim now");
     AppendMenuW(menu.get(), MF_SEPARATOR, 0, nullptr);
     // The shortcut is shown right-aligned after the tab.
@@ -1060,7 +1236,9 @@ void AppHost::ShowTrayMenu(POINT anchor) {
         break;
     case kCmdDimNow:
         UpdateFullscreen();
-        machine_.DimNow();
+        for (TaskbarDimmingState& state : taskbarStates_) {
+            state.machine.DimNow();
+        }
         break;
     case kCmdToggleDesktopIcons:
         OnToggleDesktopIcons(L"tray menu");

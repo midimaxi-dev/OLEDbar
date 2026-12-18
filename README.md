@@ -11,8 +11,10 @@ After a few seconds without mouse activity on the Windows 11 taskbar, a dark, cl
 - **Tiny footprint, not a heavy suite:** a **~715 KB release EXE**, using **under 1 MB of idle private working set** in our local test (as shown in Task Manager; memory use varies by system). No runtime to install; no admin rights required.
 - No injection into Explorer: it only draws a click-through layer above the taskbar.
 - Dims the taskbar wherever it's docked: bottom, top, left or right edge of the screen.
+- Can dim each display's taskbar independently (on by default), with the same settings and shared timers.
 - Settings panel with a live preview of the dim level on your taskbar.
-- By default, hides the overlay for fullscreen apps and when the taskbar is auto-hidden.
+- By default, hides the overlay for fullscreen apps.
+- Pauses itself, including its timers, while taskbar auto-hide is on.
 - By default, keeps the dimming overlay out of supported screenshots and screen sharing.
 - Pauses itself while the PC is locked or the screen is off.
 - Optional keyboard shortcut (and tray menu item) to show or hide the desktop icons.
@@ -57,11 +59,11 @@ Checks are always initiated by you; OLEDbar does not automatically check, downlo
 
 ## FAQ
 
-- **Does it work with auto-hide?** Yes. The overlay hides while the taskbar is hidden and can resume when it reappears.
+- **Does it work with auto-hide?** An auto-hidden taskbar is off-screen most of the time, so OLEDbar pauses completely (no overlay, no timers) while auto-hide is on, and resumes when you turn auto-hide off.
 - **Are clicks and scrolling always detected?** Normally yes, through mouse Raw Input. If registration fails, OLEDbar falls back to polling: movement and held buttons on the taskbar still wake it, but stationary scrolling and brief clicks between polls may be missed. HID-only touchpad, touch or pen activity without cursor movement may also be missed; moving the pointer on the taskbar wakes it.
 - **Does it affect fullscreen apps?** By default, OLEDbar hides its overlay when it detects a fullscreen app or video.
 - **Does it show up in screenshots?** Normally not. By default, OLEDbar asks Windows to exclude the dimming overlay from screenshots and screen sharing; you can change this in Settings.
-- **Does it support multi-monitor?** Yes, but only the primary display's taskbar is dimmed. Additional taskbars are not dimmed yet.
+- **Does it support multi-monitor?** Yes. **Dim taskbars on all displays** is on by default. Each enabled taskbar has its own dimming countdown, with the same settings and shared timers. Hovering wakes only that display's taskbar. Start, search and other shell UI wake the taskbar on the pointer's display. A fullscreen app hides only its display's overlay when OLEDbar can identify it; otherwise all overlays are hidden.
 - **Does it require admin rights?** No. Both the per-user installer and the portable app run without administrator rights.
 - **Is it signed?** Yes. OLEDbar is signed and timestamped with Microsoft Artifact Signing. SmartScreen warnings may still appear while download reputation builds.
 - **Does it send data anywhere?** Only if you choose to check for updates. GitHub receives the connection's public IP address and the OLEDbar version; settings and logs stay local. See [Privacy](#privacy).
@@ -162,6 +164,7 @@ The same settings are stored in `%LOCALAPPDATA%\OLEDbar\settings.json` (the pane
 | `fadeToWakeMs` | `120` | Fade-in duration on taskbar activity or another wake signal (0–5000) |
 | `wakeOnTaskbarFocus` | `true` | Wake when the taskbar gets keyboard focus (Win+T, clicking it) |
 | `wakeOnShellUi` | `true` | Stay bright while Start, Search or Quick Settings is open |
+| `dimAllDisplays` | `true` | Dim taskbars on all displays; when `false`, dim only the primary display's taskbar |
 | `hideInFullscreen` | `true` | Hide the overlay when a fullscreen app or video is detected |
 | `excludeFromCapture` | `true` | Exclude the overlay from supported screenshots and screen sharing |
 | `logLevel` | `"info"` | `"debug"` also logs every foreground-window change and hover, for troubleshooting |
@@ -192,10 +195,6 @@ This writes `OLEDbar-<version>-x64.zip`, `SHA256SUMS.txt` and, if [Inno Setup 6]
    git tag v0.5.0; git push origin v0.5.0
    ```
 3. The workflow checks that the tag matches the project version, builds, and creates a **draft** GitHub Release with the installer, zip and checksums. Review it on GitHub, then click **Publish**.
-
-## Known limitations
-
-- **Multiple monitors:** only the main taskbar (the one on your primary display) is dimmed. Extra taskbars shown with *Settings → Personalization → Taskbar → Show my taskbar on all displays* are not dimmed yet.
 
 ## Troubleshooting
 

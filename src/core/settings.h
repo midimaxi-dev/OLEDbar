@@ -19,6 +19,7 @@ struct Settings {
     int fadeToWakeMs = 120;
     bool wakeOnTaskbarFocus = true;
     bool wakeOnShellUi = true;
+    bool dimAllDisplays = true;
     bool hideInFullscreen = true;
     bool excludeFromCapture = true;
     bool debugLogging = false;  // JSON: "logLevel": "info" | "debug"

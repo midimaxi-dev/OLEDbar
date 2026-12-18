@@ -244,6 +244,7 @@ void SettingsDialog::Load(const Settings& settings, bool runAtStartup) {
     SetNumber(hwnd_, IDC_FADE_IN_EDIT, settings.fadeToWakeMs);
     SetCheck(hwnd_, IDC_WAKE_FOCUS, settings.wakeOnTaskbarFocus);
     SetCheck(hwnd_, IDC_WAKE_SHELL, settings.wakeOnShellUi);
+    SetCheck(hwnd_, IDC_DIM_ALL_DISPLAYS, settings.dimAllDisplays);
     SetCheck(hwnd_, IDC_HIDE_FULLSCREEN, settings.hideInFullscreen);
     SetCheck(hwnd_, IDC_EXCLUDE_CAPTURE, settings.excludeFromCapture);
     SetCheck(hwnd_, IDC_RUN_AT_STARTUP, runAtStartup);
@@ -278,6 +279,7 @@ bool SettingsDialog::Read(Settings& settings, bool& runAtStartup) {
     settings.fadeToWakeMs = static_cast<int>(values[3]);
     settings.wakeOnTaskbarFocus = GetCheck(hwnd_, IDC_WAKE_FOCUS);
     settings.wakeOnShellUi = GetCheck(hwnd_, IDC_WAKE_SHELL);
+    settings.dimAllDisplays = GetCheck(hwnd_, IDC_DIM_ALL_DISPLAYS);
     settings.hideInFullscreen = GetCheck(hwnd_, IDC_HIDE_FULLSCREEN);
     settings.excludeFromCapture = GetCheck(hwnd_, IDC_EXCLUDE_CAPTURE);
     settings.debugLogging = GetCheck(hwnd_, IDC_DEBUG_LOG);

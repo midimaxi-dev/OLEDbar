@@ -25,6 +25,21 @@ TEST(SettingsTest, EmptyObjectGivesDefaults) {
     EXPECT_EQ(result.settings, Settings{});
 }
 
+TEST(SettingsTest, DimAllDisplaysDefaultsOnAndCanBeDisabled) {
+    EXPECT_TRUE(Settings{}.dimAllDisplays);
+
+    const auto parsed = ParseSettings(R"({ "dimAllDisplays": false })");
+    ASSERT_TRUE(parsed.valid);
+    EXPECT_TRUE(parsed.warnings.empty());
+    EXPECT_FALSE(parsed.settings.dimAllDisplays);
+
+    Settings settings;
+    settings.dimAllDisplays = false;
+    const auto roundTrip = ParseSettings(SerializeSettings(settings));
+    EXPECT_TRUE(roundTrip.warnings.empty());
+    EXPECT_EQ(roundTrip.settings, settings);
+}
+
 TEST(SettingsTest, ParsesValues) {
     const auto result = ParseSettings(R"({
         "enabled": false, "idleTimeoutSeconds": 20, "redimDelaySeconds": 1.5, "dimLevelPercent": 85,

@@ -16,7 +16,7 @@ constexpr int kSchemaVersion = 1;
 constexpr const char* kKnownKeys[] = {
     "version",           "enabled",           "idleTimeoutSeconds", "redimDelaySeconds",
     "dimLevelPercent",   "fadeToDimMs",       "fadeToWakeMs",       "wakeOnTaskbarFocus",
-    "wakeOnShellUi",     "hideInFullscreen",  "excludeFromCapture", "logLevel",
+    "wakeOnShellUi",     "dimAllDisplays",    "hideInFullscreen",   "excludeFromCapture", "logLevel",
     "toggleDesktopIconsHotkey",
 };
 
@@ -124,6 +124,7 @@ SettingsParseResult ParseSettings(std::string_view text) {
     read.Integer("fadeToWakeMs", s.fadeToWakeMs, 0, 5000);
     read.Bool("wakeOnTaskbarFocus", s.wakeOnTaskbarFocus);
     read.Bool("wakeOnShellUi", s.wakeOnShellUi);
+    read.Bool("dimAllDisplays", s.dimAllDisplays);
     read.Bool("hideInFullscreen", s.hideInFullscreen);
     read.Bool("excludeFromCapture", s.excludeFromCapture);
     read.LogLevel("logLevel", s.debugLogging);
@@ -156,6 +157,7 @@ std::string SerializeSettings(const Settings& s) {
     json["fadeToWakeMs"] = s.fadeToWakeMs;
     json["wakeOnTaskbarFocus"] = s.wakeOnTaskbarFocus;
     json["wakeOnShellUi"] = s.wakeOnShellUi;
+    json["dimAllDisplays"] = s.dimAllDisplays;
     json["hideInFullscreen"] = s.hideInFullscreen;
     json["excludeFromCapture"] = s.excludeFromCapture;
     json["logLevel"] = s.debugLogging ? "debug" : "info";

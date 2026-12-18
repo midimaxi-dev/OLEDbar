@@ -77,6 +77,19 @@ TEST_F(DimStateMachineTest, HoverWakesQuickly) {
     EXPECT_DOUBLE_EQ(machine_.Opacity(), 0.0);
 }
 
+TEST_F(DimStateMachineTest, HoverOnOneTaskbarDoesNotKeepAnotherAwake) {
+    DimStateMachine secondary(clock_, policy_);
+    clock_.Advance(policy_.idleTimeout / 2);
+    machine_.SetHover(true);
+
+    clock_.Advance(policy_.idleTimeout / 2);
+    machine_.Update();
+    secondary.Update();
+
+    EXPECT_EQ(machine_.State(), DimState::Awake);
+    EXPECT_EQ(secondary.State(), DimState::Dimming);
+}
+
 TEST_F(DimStateMachineTest, StationaryHoverDimsAtIdleDeadline) {
     machine_.SetHover(true);
     ASSERT_TRUE(machine_.NextDeadline().has_value());

@@ -37,7 +37,7 @@ BEGIN
     END
 END
 
-IDD_SETTINGS DIALOGEX 0, 0, 300, 307
+IDD_SETTINGS DIALOGEX 0, 0, 300, 321
 STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX
 EXSTYLE WS_EX_APPWINDOW
 CAPTION "OLEDbar Settings"
@@ -60,26 +60,27 @@ BEGIN
     EDITTEXT        IDC_FADE_IN_EDIT, 230, 88, 50, 12, ES_AUTOHSCROLL | ES_NUMBER
     CONTROL         "", IDC_FADE_IN_SPIN, UPDOWN_CLASS, UDS_ALIGNRIGHT | UDS_AUTOBUDDY | UDS_ARROWKEYS | UDS_NOTHOUSANDS, 280, 88, 10, 12
 
-    GROUPBOX        "Behavior", IDC_STATIC, 7, 116, 286, 98
-    AUTOCHECKBOX    "Wake when the taskbar gets keyboard &focus (Win+T)", IDC_WAKE_FOCUS, 15, 130, 270, 10
-    AUTOCHECKBOX    "Stay bright while &Start, Search or Quick Settings is open", IDC_WAKE_SHELL, 15, 144, 270, 10
-    AUTOCHECKBOX    "Never dim over full&screen apps and videos", IDC_HIDE_FULLSCREEN, 15, 158, 270, 10
-    AUTOCHECKBOX    "Show the normal taskbar in screens&hots and screen sharing", IDC_EXCLUDE_CAPTURE, 15, 172, 270, 10
-    AUTOCHECKBOX    "Start OLEDbar when I sign &in", IDC_RUN_AT_STARTUP, 15, 186, 270, 10
-    AUTOCHECKBOX    "Detailed (debug) &logging", IDC_DEBUG_LOG, 15, 200, 270, 10
+    GROUPBOX        "Behavior", IDC_STATIC, 7, 116, 286, 112
+    AUTOCHECKBOX    "Dim taskbars on &all displays", IDC_DIM_ALL_DISPLAYS, 15, 130, 270, 10
+    AUTOCHECKBOX    "Wake when the taskbar gets keyboard &focus (Win+T)", IDC_WAKE_FOCUS, 15, 144, 270, 10
+    AUTOCHECKBOX    "Stay bright while &Start, Search or Quick Settings is open", IDC_WAKE_SHELL, 15, 158, 270, 10
+    AUTOCHECKBOX    "Never dim over full&screen apps and videos", IDC_HIDE_FULLSCREEN, 15, 172, 270, 10
+    AUTOCHECKBOX    "Show the normal taskbar in screens&hots and screen sharing", IDC_EXCLUDE_CAPTURE, 15, 186, 270, 10
+    AUTOCHECKBOX    "Start OLEDbar when I sign &in", IDC_RUN_AT_STARTUP, 15, 200, 270, 10
+    AUTOCHECKBOX    "Detailed (debug) &logging", IDC_DEBUG_LOG, 15, 214, 270, 10
 
-    GROUPBOX        "Keyboard shortcut", IDC_STATIC, 7, 220, 286, 46
-    LTEXT           "Toggle desktop ic&ons:", IDC_STATIC, 15, 236, 80, 8
-    CONTROL         "", IDC_DESKTOP_ICONS_HOTKEY, HOTKEY_CLASS, WS_BORDER | WS_TABSTOP, 96, 234, 140, 12
-    PUSHBUTTON      "&Clear", IDC_DESKTOP_ICONS_CLEAR, 240, 233, 45, 14
-    LTEXT           "Off unless set. Click the box and press keys, for example Ctrl+Alt+D.", IDC_STATIC, 15, 251, 270, 8
+    GROUPBOX        "Keyboard shortcut", IDC_STATIC, 7, 234, 286, 46
+    LTEXT           "Toggle desktop ic&ons:", IDC_STATIC, 15, 250, 80, 8
+    CONTROL         "", IDC_DESKTOP_ICONS_HOTKEY, HOTKEY_CLASS, WS_BORDER | WS_TABSTOP, 96, 248, 140, 12
+    PUSHBUTTON      "&Clear", IDC_DESKTOP_ICONS_CLEAR, 240, 247, 45, 14
+    LTEXT           "Off unless set. Click the box and press keys, for example Ctrl+Alt+D.", IDC_STATIC, 15, 265, 270, 8
 
-    CONTROL         "", IDC_SETTINGS_ABOUT, WC_LINK, WS_TABSTOP, 7, 272, 280, 12
-    PUSHBUTTON      "&Restore defaults", IDC_DEFAULTS, 7, 286, 66, 14
-    PUSHBUTTON      "Settings fil&e...", IDC_OPEN_FILE, 77, 286, 62, 14
-    DEFPUSHBUTTON   "OK", IDOK, 147, 286, 46, 14
-    PUSHBUTTON      "Cancel", IDCANCEL, 197, 286, 46, 14
-    PUSHBUTTON      "A&pply", IDC_APPLY, 247, 286, 46, 14
+    CONTROL         "", IDC_SETTINGS_ABOUT, WC_LINK, WS_TABSTOP, 7, 286, 280, 12
+    PUSHBUTTON      "&Restore defaults", IDC_DEFAULTS, 7, 300, 66, 14
+    PUSHBUTTON      "Settings fil&e...", IDC_OPEN_FILE, 77, 300, 62, 14
+    DEFPUSHBUTTON   "OK", IDOK, 147, 300, 46, 14
+    PUSHBUTTON      "Cancel", IDCANCEL, 197, 300, 46, 14
+    PUSHBUTTON      "A&pply", IDC_APPLY, 247, 300, 46, 14
 END
 
 IDD_ABOUT DIALOGEX 0, 0, 300, 154
